@@ -1,0 +1,1073 @@
+project:
+  name: 가정용 토양 습도 모니터링 PWA (ESP32 + Next.js + Supabase + Web Push)
+  description: "ESP32 센서로부터 토양 습도 데이터를 수집하고, Next.js 서버(Prisma+Supabase)에 저장/가공하여 PWA에서 실시간 모니터링, 임계치 알림(Web Push), 30일 추세
+    분석을 제공하는 MVP를 12주 내 출시하기 위한 결정론적 개발 작업 목록. 기술 스택: Next.js 14(App Router, TS), Prisma, Supabase(Postgres),
+    NextAuth(Credentials), Tailwind, TanStack Query, next-pwa, web-push(VAPID), Vercel(서버리스/Cron)."
+tasks:
+  - id: task-001-repo-setup
+    title: 리포지토리/프로젝트 기본 설정 및 CI/CD
+    priority: P0
+    description: 프로젝트 초기화, 패키지 의존성 설치, TypeScript/ESLint/Prettier 설정, Vercel 프로젝트 연결, 환경변수 템플릿 구성, PWA/빌드 설정 골격. 선택적으로
+      Sentry 초기화(비활성화 가능).
+    files:
+      - path: package.json
+        description: 스크립트(test, lint, build, dev, e2e), 필요한 의존성 추가(Next.js 14, React 18, TypeScript, Prisma, NextAuth, Tailwind,
+          TanStack Query, zod, next-pwa, web-push, argon2, chart.js, react-chartjs-2 등)
+        type: modify
+      - path: .env.example
+        description: "환경변수 템플릿 추가: DATABASE_URL, NEXTAUTH_SECRET, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT,
+          RATE_LIMIT_*, CSV_EXPORT_ROW_LIMIT"
+        type: create
+      - path: next.config.js
+        description: next-pwa 플러그인 포함, 이미지/실험 플래그, SW 경로/런타임 캐시 전략 주입을 위한 기본 구성
+        type: create
+      - path: public/manifest.json
+        description: PWA 메타 정보(name, short_name, start_url, display, theme/background 색상, 아이콘 경로)
+        type: create
+      - path: public/icons/icon-192.png
+        description: PWA 아이콘(샘플)
+        type: create
+      - path: public/icons/icon-512.png
+        description: PWA 아이콘(샘플)
+        type: create
+      - path: tsconfig.json
+        description: Next.js 권장 TS 설정과 엄격 모드 적용
+        type: create
+      - path: .eslintrc.json
+        description: Next.js/TypeScript/Tailwind 플러그인 포함한 린트 규칙
+        type: create
+      - path: .prettierrc
+        description: 코드 포맷 규칙
+        type: create
+      - path: vercel.json
+        description: Vercel Cron 스케줄(placeholder), 빌드 환경변수 전달, 필요 시 지역 설정
+        type: create
+    subtasks:
+      - id: repo-init
+        title: 의존성 설치 및 스크립트 구성
+        description: 필수 라이브러리 설치, npm 스크립트 정의(build/test/lint/dev/e2e).
+        category: setup
+        implementation_notes:
+          - 의존성 버전 잠금(caret 최소화)
+          - Node 버전 engines 지정(>=18)
+      - id: vercel-link
+        title: Vercel 프로젝트 연결
+        description: Vercel CLI로 프로젝트 연결, 프레임워크 감지, 빌드/출시 파이프라인 확인.
+        category: deploy
+        implementation_notes:
+          - Preview/Production 분리
+          - 환경변수는 Vercel 대시보드에 설정
+      - id: pwa-base
+        title: PWA 기본 설정 골격
+        description: manifest.json과 next-pwa 기본 구성만 활성화(캐시 전략은 이후 단계).
+        category: ui
+        implementation_notes:
+          - 개발 모드에서 SW 비활성화 옵션 설정
+    completion_criteria:
+      - Vercel 배포 성공(Preview)
+      - 빌드/린트/테스트 스크립트 정상 동작
+      - .env.example 항목 완비
+      - PWA manifest Lighthouse 검사 통과(메타만)
+    risks:
+      - risk: next-pwa와 Next.js 14(App Router) 호환 이슈
+        mitigation: 권장 버전 사용 및 SW 경로 커스터마이즈; 문제 시 정적 자산부터 캐시 적용 후 점진 확대
+      - risk: 환경변수 누락으로 빌드 실패
+        mitigation: "빌드 전 verify 스크립트 추가: 필수 env 미설정 시 실패"
+    order: 1
+  - id: task-002-prisma-schema
+    title: DB/Prisma 스키마 정의 및 마이그레이션
+    priority: P0
+    description: Prisma 스키마로 TRD 정의의 테이블/인덱스/열/제약을 구현하고 초기 마이그레이션 적용. Prisma Client 초기화.
+    files:
+      - path: prisma/schema.prisma
+        description: users/sessions/devices/device_claims/readings/thresholds/alerts/push_subscriptions/calibration_profiles 모델과
+          인덱스 및 enums 정의
+        type: create
+      - path: prisma/migrations/
+        description: 초기 마이그레이션 생성 및 적용
+        type: create
+      - path: src/lib/db.ts
+        description: Prisma Client 싱글턴 초기화 코드
+        type: create
+    subtasks:
+      - id: schema-models
+        title: 모델/관계/인덱스 정의
+        description: TRD 스키마 기반 모델 작성, 외래키/유니크/인덱스 반영.
+        category: data
+        implementation_notes:
+          - readings(device_id, ts DESC) 복합 인덱스
+          - alerts(device_id, started_at DESC) 인덱스
+          - devices(owner_user_id, last_seen_at DESC) 인덱스
+      - id: migrate-apply
+        title: 초기 마이그레이션 적용
+        description: 로컬과 Staging DB에 마이그레이션 적용.
+        category: data
+        implementation_notes:
+          - Prisma migrate 사용
+          - 권한 최소화 계정으로 연결
+    dependencies:
+      - task-001-repo-setup
+    completion_criteria:
+      - prisma migrate deploy 성공
+      - 모든 모델과 인덱스가 DB에 생성됨
+      - Prisma Client 빌드 성공
+    risks:
+      - risk: 스키마 오타/제약 상충으로 마이그레이션 실패
+        mitigation: 마이그레이션 dry-run 및 리뷰 체크리스트 수행
+      - risk: 숫자 타입 정밀도 불일치
+        mitigation: numeric(5,2),(4,2) 등 TRD 규격 준수, 샘플 인서트로 검증
+    order: 2
+  - id: task-003-auth-backend
+    title: 인증 백엔드(NextAuth Credentials)
+    priority: P0
+    description: NextAuth Credentials Provider와 세션 쿠키 설정, argon2id 비밀번호 해시, 로그인 실패 잠금(5회/5분), 보안 쿠키 정책 구성.
+    files:
+      - path: src/lib/auth.ts
+        description: NextAuth 설정, Credentials Provider 검증 로직, 세션 전략, 비밀번호 정책 적용
+        type: create
+      - path: src/app/api/auth/[...nextauth]/route.ts
+        description: App Router용 NextAuth Route Handler
+        type: create
+      - path: src/components/auth/SignInForm.tsx
+        description: 로그인 폼 컴포넌트(Zod 검증)
+        type: create
+      - path: src/components/auth/SignUpForm.tsx
+        description: 회원가입 폼 컴포넌트(Zod 검증)
+        type: create
+      - path: src/app/login/page.tsx
+        description: 로그인 페이지
+        type: create
+      - path: src/app/signup/page.tsx
+        description: 회원가입 페이지
+        type: create
+      - path: src/lib/validation.ts
+        description: 이메일/비밀번호/공통 입력 zod 스키마
+        type: create
+    subtasks:
+      - id: creds-provider
+        title: Credentials Provider 구현
+        description: 이메일+비밀번호로 로그인, argon2id 해시 비교.
+        category: api
+        implementation_notes:
+          - 최소 8자/숫자+문자 정책 검증
+          - 존재하지 않는 사용자 통일 에러 메시지
+      - id: lockout
+        title: 로그인 실패 잠금
+        description: 동일 이메일+IP 기준 5회/5분 실패 시 5분 차단(서버 메모리 기반).
+        category: security
+        implementation_notes:
+          - 서버리스 환경 리셋 리스크 문서화
+          - 추후 외부 스토리지로 이관 계획 기록
+      - id: session-cookie
+        title: 세션 쿠키 보안 설정
+        description: HTTP-only, Secure, SameSite=Lax 설정, 세션 만료 정책.
+        category: security
+        implementation_notes:
+          - NextAuth default + 커스텀 만료 설정
+    dependencies:
+      - task-002-prisma-schema
+    completion_criteria:
+      - 회원가입/로그인 E2E 성공
+      - 5회 연속 실패 시 5분 잠금 동작
+      - 세션 쿠키 보안 속성 확인
+    risks:
+      - risk: 서버리스 환경에서 잠금 상태 유실
+        mitigation: 서버 인스턴스당 베스트에포트로 운영, Prod에서는 외부 저장소 도입 고려 안내
+    order: 3
+  - id: task-004-app-shell-routing
+    title: 기본 UI/라우팅/가드
+    priority: P0
+    description: App Router 레이아웃, Tailwind 설정, 인증 가드(서버 컴포넌트에서 세션 확인), 기본 마케팅/대시보드 페이지 뼈대.
+    files:
+      - path: src/app/layout.tsx
+        description: 글로벌 레이아웃, Vercel Analytics 포함, Tailwind 글로벌 스타일 적용
+        type: create
+      - path: src/app/globals.css
+        description: Tailwind 지시자 및 전역 스타일
+        type: create
+      - path: src/app/(marketing)/page.tsx
+        description: 간단한 랜딩/마케팅 페이지
+        type: create
+      - path: src/app/dashboard/page.tsx
+        description: 보호된 대시보드 프레임 및 빈 카드 리스트 자리잡기
+        type: create
+      - path: src/components/common/Nav.tsx
+        description: 탑바/사이드 내비게이션
+        type: create
+    subtasks:
+      - id: tailwind-setup
+        title: Tailwind 설정
+        description: tailwind.config 설정, 폰트/색 팔레트 정의.
+        category: ui
+        implementation_notes:
+          - 접근성 대비 준수 색상
+      - id: route-guard
+        title: 서버 라우팅 가드
+        description: 대시보드 등 보호 페이지에서 getServerSession으로 세션 검증 및 리다이렉트.
+        category: ui
+        implementation_notes:
+          - Unauthenticated 시 /login으로 이동
+    dependencies:
+      - task-003-auth-backend
+    completion_criteria:
+      - 로그인 후 /dashboard 접근 가능
+      - 비로그인 시 보호 페이지 접근 차단
+      - Lighthouse 접근성 최소 90점(기본 페이지)
+    risks:
+      - risk: App Router에서 세션 사용 오류
+        mitigation: Server Component에서 auth.ts 유틸 함수 사용, 공식 가이드 준수
+    order: 4
+  - id: task-005-claim-api-ui
+    title: 장치 클레임 API/화면
+    priority: P0
+    description: 미소유 장치를 사용자 계정으로 연결. device_code/claim_code 유효성 검사, 기본 thresholds 생성, calibration_state=learning 시작.
+    files:
+      - path: src/app/api/sensors/claim/route.ts
+        description: 클레임 처리 API(POST)
+        type: create
+      - path: src/components/sensors/ClaimForm.tsx
+        description: 디바이스 코드/클레임 코드 입력 UI
+        type: create
+      - path: src/app/sensors/[sensorId]/page.tsx
+        description: 센서 상세 페이지 골격(초기 상태/메타 표시)
+        type: create
+    subtasks:
+      - id: claim-validate
+        title: 클레임 입력 검증
+        description: zod로 device_code/claim_code 형식 검사.
+        category: api
+        implementation_notes:
+          - 존재/만료/이미 소유 여부 확인
+      - id: claim-assign
+        title: 소유자 할당/기본 임계치 생성
+        description: devices.owner_user_id 설정, thresholds 기본값 insert.
+        category: data
+        implementation_notes:
+          - calibration_state=learning, calibration_started_at=now
+    dependencies:
+      - task-002-prisma-schema
+      - task-003-auth-backend
+      - task-004-app-shell-routing
+    completion_criteria:
+      - 유효한 코드로 클레임 성공 및 device_id 반환
+      - 클레임 후 thresholds 기본 레코드 생성 확인
+      - 센서 상세 페이지 링크 동작
+    risks:
+      - risk: 클레임 코드 재사용/탈취
+        mitigation: 일회성 사용 및 만료 검사, 감사 로그 기록
+    order: 5
+  - id: task-006-ingestion-api
+    title: Ingestion API/파이프라인(v1)
+    priority: P0
+    description: ESP32에서 전송하는 readings 수집. Authorization Bearer device_secret 검증, 입력 유효성 검사, 저장 및 devices 상태 갱신 골격.
+    files:
+      - path: src/app/api/ingestion/route.ts
+        description: 수집 API(Route Handler, POST)
+        type: create
+      - path: src/lib/ingestion.ts
+        description: validateReading/smooth/calibrate/deriveStatus 골격 구현
+        type: create
+      - path: src/lib/validation.ts
+        description: 장치 페이로드 zod 스키마 추가
+        type: modify
+      - path: src/lib/time.ts
+        description: UTC now, 파싱/포맷 유틸
+        type: create
+      - path: src/lib/rateLimit.ts
+        description: 토큰 버킷/슬라이딩 윈도 레이트 리미트(메모리 기반)
+        type: create
+    subtasks:
+      - id: device-auth
+        title: 장치 인증
+        description: device_code 조회 후 device_secret_hash와 상수시간 비교.
+        category: api
+        implementation_notes:
+          - 타이밍 공격 방지 비교 함수 사용
+      - id: ingest-validate
+        title: 입력 유효성 검사
+        description: moisture_raw 범위, ts 파싱(없으면 서버 시각), 선택 필드 범위 체크.
+        category: api
+        implementation_notes:
+          - 잘못된 입력 400 반환
+      - id: store-reading
+        title: readings 저장 및 devices 상태 업데이트
+        description: readings insert, devices.last_seen_at, battery_mv, firmware 업데이트.
+        category: data
+        implementation_notes:
+          - 트랜잭션 사용
+      - id: rate-limit-ingest
+        title: 레이트 리미트 적용
+        description: IP+device_code 기준 초당/분당 제한(환경변수 기반)
+        category: security
+        implementation_notes:
+          - 초과 시 429 반환, Retry-After 헤더
+    dependencies:
+      - task-002-prisma-schema
+    completion_criteria:
+      - 인증 실패 시 401, 유효성 실패 400, 정상 시 accepted=true 응답
+      - readings/ devices 업데이트 반영 확인
+      - 레이트 리미트 초과 시 429 응답
+    risks:
+      - risk: 서버리스에서 레이트 리미트 상태 유실
+        mitigation: 최초 MVP는 베스트에포트 메모리 방식, 추후 외부 스토리지로 이전 계획 명시
+    order: 6
+  - id: task-007-smooth-calibrate-status
+    title: 스무딩/보정/상태 로직 통합
+    priority: P0
+    description: EMA 스무딩(α=0.3), 24h 보정(p05/p95) 계산 및 적용, 상태 산출(ok/caution/alert, dwell/hysteresis). devices 및 readings에 결과 반영.
+    files:
+      - path: src/lib/ingestion.ts
+        description: smooth, calibrate, deriveStatus 구현 상세 및 ingestion 파이프라인에서 호출
+        type: modify
+      - path: src/lib/thresholds.ts
+        description: getThresholds/updateThresholds 유틸
+        type: create
+    subtasks:
+      - id: ema-smooth
+        title: EMA 스무딩
+        description: 최근 5분내 최대 5개 후보 기반 EMA 계산.
+        category: internal
+        implementation_notes:
+          - α=0.3 고정, 이전 smoothed 후보 조회 쿼리
+      - id: calibration-learning
+        title: 보정 프로파일 학습
+        description: 24h 윈도우에서 p05/p95 산출, 표본≥50 및 기간≥24h 시 완료.
+        category: data
+        implementation_notes:
+          - calibration_profiles upsert, 상태 전환 및 타임스탬프 업데이트
+      - id: status-derive
+        title: 상태 산출
+        description: threshold T/H, dwell_sec_below 적용하여 breach/recovery 판정, caution 규칙 반영.
+        category: internal
+        implementation_notes:
+          - last_seen 지연에 따른 disconnected 표시 로직 포함
+    dependencies:
+      - task-006-ingestion-api
+    completion_criteria:
+      - smoothed_percent/ calibrated_percent/ status가 readings에 저장
+      - devices.last_value_percent/ calibration_state 정확히 갱신
+      - dwell/hysteresis 단위 테스트 통과
+    risks:
+      - risk: 샘플 부족으로 보정 지연
+        mitigation: 상태 배지 '보정 중', 신뢰도 안내 표시
+    order: 7
+  - id: task-008-alerts-push
+    title: 임계치 판정/즉시 알림(Web Push 등록/전송)
+    priority: P0
+    description: 푸시 구독 저장 API, VAPID 설정, 알림 엔진(evaluateAndUpsertAlert/notifyIfNeeded) 구현. breach 시 ≤1분 내 푸시 및 앱 내 배너 이벤트 기록.
+    files:
+      - path: src/app/api/push/subscribe/route.ts
+        description: 웹 푸시 구독 upsert API(POST)
+        type: create
+      - path: src/lib/webpush.ts
+        description: VAPID 키 로딩 및 web-push 전송 유틸
+        type: create
+      - path: src/lib/alerts.ts
+        description: 알림 평가/업서트/전송 로직
+        type: create
+      - path: src/workers/service-worker.js
+        description: 푸시 알림 표시, 클릭 핸들링(캐시 업데이트 트리거 포함)
+        type: create
+    subtasks:
+      - id: subscription-upsert
+        title: 구독 저장
+        description: endpoint/p256dh/auth upsert 및 중복 처리.
+        category: api
+        implementation_notes:
+          - user_id와 연결, disabled 플래그 처리
+      - id: alert-engine
+        title: 알림 엔진
+        description: threshold_breach/recovery 이벤트 Upsert, 즉시 전송, 실패 재시도 정책 최소화.
+        category: internal
+        implementation_notes:
+          - 조용한 시간은 반복 알림에서만 적용
+      - id: push-send
+        title: 푸시 전송
+        description: web-push 라이브러리로 VAPID 전송, 만료된 구독 정리.
+        category: api
+        implementation_notes:
+          - 410 Gone 처리 시 disabled=true
+    dependencies:
+      - task-006-ingestion-api
+      - task-007-smooth-calibrate-status
+      - task-002-prisma-schema
+    completion_criteria:
+      - 푸시 구독 생성/중복 저장 방지
+      - breach 발생 시 ≤60초 내 푸시 수신 확인(테스트 구독)
+      - recovery 이벤트 생성 및 배너 기록
+    risks:
+      - risk: 브라우저 권한 거절
+        mitigation: 앱 내 배너 대체 및 권한 안내 UX 제공
+      - risk: 푸시 실패율 증가
+        mitigation: 만료 구독 정리 및 재시도 제한, 메트릭 수집
+    order: 8
+  - id: task-009-dashboard-summary
+    title: 대시보드 요약 API/UI
+    priority: P0
+    description: 센서 카드 리스트(최대 20개) 제공 API와 UI. 현재값/상태/마지막 동기화/배터리/보정 상태 표시.
+    files:
+      - path: src/app/api/sensors/summary/route.ts
+        description: 요약 데이터 제공 API(GET)
+        type: create
+      - path: src/components/dashboard/SensorCard.tsx
+        description: 센서 카드 컴포넌트(상태 색상, 상대 시각)
+        type: create
+      - path: src/app/dashboard/page.tsx
+        description: 요약 데이터 fetch/표시
+        type: modify
+    subtasks:
+      - id: summary-query
+        title: 요약 쿼리 최적화
+        description: devices.join latest reading, 인덱스 활용으로 300ms 내 응답.
+        category: api
+        implementation_notes:
+          - 필드 최소화, O(log n) 접근
+      - id: card-ui
+        title: 카드 UI/상태 배지
+        description: 정상=녹색, 주의=주황, 경고=빨강, 보정 배지 표시.
+        category: ui
+        implementation_notes:
+          - 마지막 동기화 상대 표기
+    dependencies:
+      - task-006-ingestion-api
+      - task-007-smooth-calibrate-status
+    completion_criteria:
+      - 20개 센서 기준 API 응답 ≤300ms
+      - 대시보드 최초 로드 ≤2초
+      - 상태/배지/상대 시각 렌더 정상
+    risks:
+      - risk: N+1 쿼리로 지연
+        mitigation: 단일 조인/집계 쿼리, 필요한 컬럼만 선택
+    order: 9
+  - id: task-010-readings-api-charts
+    title: 상세 그래프 API(Down-sampling)/UI
+    priority: P0
+    description: 24h/7d/30d 범위 조회 API와 균등 버킷 다운샘플링, 임계 하이라이트 포함. Chart.js 기반 React 차트 UI.
+    files:
+      - path: src/app/api/sensors/[sensorId]/readings/route.ts
+        description: 범위별 읽기 데이터 제공 API(GET)
+        type: create
+      - path: src/lib/downsample.ts
+        description: bucketize(points, maxPoints) 구현
+        type: create
+      - path: src/components/charts/SensorChart.tsx
+        description: 세부 차트 컴포넌트(툴팁/임계 음영)
+        type: create
+      - path: src/app/sensors/[sensorId]/page.tsx
+        description: 세부 페이지에 차트 연결
+        type: modify
+    subtasks:
+      - id: downsample-impl
+        title: 다운샘플링 구현
+        description: 시간 버킷 기반(최대 2,000포인트) 샘플링.
+        category: internal
+        implementation_notes:
+          - 범위별 버킷 폭 계산
+          - GZIP 전송 확인
+      - id: threshold-overlay
+        title: 임계 하이라이트
+        description: 임계 하회 구간 음영/마커 표시.
+        category: ui
+        implementation_notes:
+          - 범례/툴팁에 상태 표기
+    dependencies:
+      - task-002-prisma-schema
+      - task-006-ingestion-api
+      - task-007-smooth-calibrate-status
+    completion_criteria:
+      - 30일 범위 2초 내 렌더
+      - 포인트 수 ≤2,000 준수
+      - 임계 하회 구간 시각화
+    risks:
+      - risk: 대량 데이터 범위에서 메모리 사용 증가
+        mitigation: 서버측 스트리밍/페이지네이션 고려, 컬럼 최소화 선택
+    order: 10
+  - id: task-011-user-settings
+    title: 사용자 설정(새로고침 주기/정밀도)
+    priority: P1
+    description: 기기별 thresholds의 precision_decimals, refresh_interval_sec 조정 UI 및 API 패치 반영.
+    files:
+      - path: src/app/api/sensors/[sensorId]/threshold/route.ts
+        description: GET/PATCH 임계치 및 설정 API
+        type: create
+      - path: src/app/settings/page.tsx
+        description: 설정 페이지(UI)
+        type: create
+      - path: src/components/settings/RefreshAndPrecision.tsx
+        description: 새로고침 주기/정밀도 컨트롤
+        type: create
+    subtasks:
+      - id: thresholds-get-patch
+        title: API GET/PATCH
+        description: zod 검증 및 범위 검사(60–300초, 0–1 decimals).
+        category: api
+        implementation_notes:
+          - 세션 사용자 소유권 검증
+      - id: settings-ui
+        title: UI 바인딩
+        description: 변경 즉시 다음 폴링 사이클에 반영.
+        category: ui
+        implementation_notes:
+          - TanStack Query invalidate/refresh
+    dependencies:
+      - task-002-prisma-schema
+      - task-009-dashboard-summary
+    completion_criteria:
+      - PATCH 성공 후 다음 폴링 주기에 적용
+      - 정밀도 변경에 UI 반영(표시 소수점)
+    risks:
+      - risk: 범위 외 값 저장
+        mitigation: 서버 zod 스키마와 DB 제약 이중 방어
+    order: 11
+  - id: task-012-alerts-center
+    title: 알림 센터(목록/필터)
+    priority: P1
+    description: alerts 조회/필터 API와 UI. acknowledge(선택) POST 지원.
+    files:
+      - path: src/app/api/alerts/route.ts
+        description: GET 목록/필터, POST acknowledge
+        type: create
+      - path: src/app/alerts/page.tsx
+        description: 알림 센터 페이지
+        type: create
+      - path: src/components/alerts/AlertList.tsx
+        description: 알림 리스트/필터 컴포넌트
+        type: create
+    subtasks:
+      - id: alerts-query
+        title: 알림 조회/필터
+        description: range=30d, sensorId/status 필터.
+        category: api
+        implementation_notes:
+          - 페이지네이션 또는 무한 스크롤
+      - id: ack
+        title: 알림 확인 처리(선택)
+        description: 읽음/확인 플래그 또는 메모(옵션).
+        category: api
+        implementation_notes:
+          - 스키마 변경 없이 구현 시 별도 테이블 없이 UI 상태만 표시 가능(선택)
+    dependencies:
+      - task-008-alerts-push
+      - task-010-readings-api-charts
+    completion_criteria:
+      - 30일 범위 목록 1초 내 로드
+      - 필터 조합 동작
+      - 알림 상세로 이동 가능
+    risks:
+      - risk: 대량 알림 페이지 성능 저하
+        mitigation: 인덱스 활용 및 페이지네이션 적용
+    order: 12
+  - id: task-013-pwa-offline
+    title: 오프라인(PWA/캐시/배너)
+    priority: P1
+    description: next-pwa로 앱 셸 프리캐시, API GET SWR 캐시(5분), IndexedDB에 마지막 조회 데이터 저장, 오프라인 배너/동기화 표시.
+    files:
+      - path: next.config.js
+        description: "next-pwa runtimeCaching: API GET(/api/sensors/summary, /status, /readings)은 SWR 5분, 정적 자산 Cache First"
+        type: modify
+      - path: src/lib/caching.ts
+        description: Query persist 설정(react-query-persist-client)
+        type: create
+      - path: src/components/common/OfflineBanner.tsx
+        description: 오프라인 감지/표시 컴포넌트
+        type: create
+    subtasks:
+      - id: runtime-caching
+        title: 런타임 캐시 구성
+        description: Workbox 전략 설정(SWR, Cache First).
+        category: internal
+        implementation_notes:
+          - "캐시 키: URL+쿼리, 만료: 5분"
+      - id: indexeddb-persist
+        title: IndexedDB 퍼시스트
+        description: 요약/상세 쿼리 캐시 유지.
+        category: data
+        implementation_notes:
+          - 온라인 복귀 시 10초 내 재동기화
+    dependencies:
+      - task-004-app-shell-routing
+      - task-009-dashboard-summary
+      - task-010-readings-api-charts
+    completion_criteria:
+      - 오프라인에서 캐시된 대시보드/상세 접근 가능
+      - 온라인 복귀 10초 내 자동 재동기화
+      - Lighthouse PWA Pass
+    risks:
+      - risk: SW 캐시가 오래된 데이터 제공
+        mitigation: SWR 적용 및 재검증 콜백으로 최신화 알림
+    order: 13
+  - id: task-014-repeat-alerts-quiet-hours
+    title: 반복 알림/조용한 시간/Cron
+    priority: P1
+    description: repeatAlerts job 구현 및 Vercel Cron 연동. quiet hours(사용자 로컬 시간) 적용, recovery 전까지 notify_repeat_hours 간격으로 반복
+      푸시(조용한 시간에는 푸시 미발송, 앱 내 배너만).
+    files:
+      - path: src/jobs/repeatAlerts.ts
+        description: 반복 알림 스케줄러 모듈
+        type: create
+      - path: src/app/api/internal/cron/repeatAlerts/route.ts
+        description: Cron 트리거 HTTP 엔드포인트(보호 헤더 확인)
+        type: create
+      - path: vercel.json
+        description: "Cron 스케줄 추가(예: */15 * * * * to 15m)"
+        type: modify
+    subtasks:
+      - id: quiet-hours-logic
+        title: 조용한 시간 로직
+        description: quiet_hours_start/end 적용(사용자 로캘 기준) 및 우회 처리.
+        category: internal
+        implementation_notes:
+          - 로컬 타임존 계산 유틸 사용
+      - id: repeat-schedule
+        title: 반복 스케줄 평가
+        description: last_notified_at 기준 notify_repeat_hours 간격 계산.
+        category: internal
+        implementation_notes:
+          - 전송 성공 시 타임스탬프 갱신
+    dependencies:
+      - task-008-alerts-push
+    completion_criteria:
+      - Cron 호출 시 대상 알림 계산 및 전송 로그 기록
+      - 조용한 시간대에는 푸시 생략 확인
+      - 전송 후 last_notified_at 업데이트
+    risks:
+      - risk: 타임존 계산 오류
+        mitigation: 단위 테스트와 샘플 사용자 로캘 케이스 검증
+    order: 14
+  - id: task-015-cleanup-cron
+    title: 데이터 정리(30일 보존) Cron
+    priority: P0
+    description: 30일 초과 readings/alerts 롤오프 작업. Vercel Cron 경로 추가 및 보호 헤더 검증.
+    files:
+      - path: src/jobs/cleanup.ts
+        description: 보존 정책 실행 모듈
+        type: create
+      - path: src/app/api/internal/cron/cleanup/route.ts
+        description: Cron 트리거 HTTP 엔드포인트(보호 헤더 확인)
+        type: create
+      - path: vercel.json
+        description: 일 1회 스케줄 추가
+        type: modify
+    subtasks:
+      - id: retention-delete
+        title: 만료 데이터 삭제
+        description: readings/alerts에서 30일 초과 삭제.
+        category: data
+        implementation_notes:
+          - 배치 크기 제한, 타임아웃 고려
+      - id: safety-guard
+        title: 가드/로깅
+        description: 삭제 수량 로깅, 드라이런 옵션.
+        category: internal
+        implementation_notes:
+          - 환경변수로 제한치 설정
+    dependencies:
+      - task-002-prisma-schema
+    completion_criteria:
+      - 30일 초과 데이터 삭제 로그 확인
+      - 실행 시간 SLA 만족(타임아웃 없음)
+    risks:
+      - risk: 대량 삭제로 잠금/지연
+        mitigation: 배치 삭제, 인덱스 활용, 오프피크 시간 실행
+    order: 15
+  - id: task-016-sensor-management
+    title: 센서 관리(이름/메모/정렬/필터/삭제)
+    priority: P0
+    description: 센서 목록 조회(GET /api/sensors), 단건 수정/삭제(PATCH/DELETE /api/sensors/{id}) API와 UI 구현. 정렬/필터 제공.
+    files:
+      - path: src/app/api/sensors/route.ts
+        description: GET 목록(정렬/필터)
+        type: create
+      - path: src/app/api/sensors/[sensorId]/route.ts
+        description: PATCH/DELETE 구현
+        type: create
+      - path: src/components/sensors/SensorList.tsx
+        description: 리스트/필터/정렬 UI
+        type: create
+    subtasks:
+      - id: sensors-list
+        title: 목록/필터/정렬
+        description: 쿼리 파라미터 처리 및 인덱스 사용.
+        category: api
+        implementation_notes:
+          - 최대 20개 페이지네이션
+      - id: sensor-update-delete
+        title: 수정/삭제
+        description: 이름/메모 업데이트, 삭제 확인 절차.
+        category: api
+        implementation_notes:
+          - 소유권 검증 및 연관 데이터 보존 정책 확인
+    dependencies:
+      - task-005-claim-api-ui
+      - task-009-dashboard-summary
+    completion_criteria:
+      - 20개 센서 목록 1초 내 스크롤 가능
+      - PATCH 반영 즉시 UI에 반영
+      - DELETE 시 확인 프로세스 필수
+    risks:
+      - risk: 잘못된 삭제 요청
+        mitigation: 2단계 확인 및 UNDO 불가 경고
+    order: 16
+  - id: task-017-onboarding-help
+    title: 도움말/온보딩 튜토리얼
+    priority: P2
+    description: 첫 로그인 가이드, 권한/푸시 허용 안내, 센서 등록 유도 모달/페이지.
+    files:
+      - path: src/components/common/Onboarding.tsx
+        description: 온보딩 모달/투어 컴포넌트
+        type: create
+      - path: src/app/(marketing)/page.tsx
+        description: 간단한 시작 가이드 섹션 추가
+        type: modify
+    subtasks:
+      - id: tour-flow
+        title: 튜토리얼 플로우
+        description: 로그인→센서 클레임→대시보드 안내.
+        category: ui
+        implementation_notes:
+          - 최초 로그인시만 표시, 해제 가능
+    dependencies:
+      - task-004-app-shell-routing
+      - task-005-claim-api-ui
+      - task-009-dashboard-summary
+    completion_criteria:
+      - 첫 로그인 시 온보딩 표시
+      - 푸시 권한 안내 UX 노출
+    risks:
+      - risk: 과도한 모달로 이탈 증가
+        mitigation: 스킵 옵션 제공, 최소 단계 유지
+    order: 17
+  - id: task-018-export-csv
+    title: 데이터 내보내기 CSV
+    priority: P2
+    description: POST /api/export {sensorId, range} 요청 시 CSV 스트림 응답(10초 내 시작), 서버 압축 사용.
+    files:
+      - path: src/app/api/export/route.ts
+        description: CSV 내보내기 API(POST)
+        type: create
+    subtasks:
+      - id: csv-stream
+        title: CSV 스트리밍
+        description: 서버 스트림 또는 청크 응답, 헤더 설정.
+        category: api
+        implementation_notes:
+          - CSV_EXPORT_ROW_LIMIT 적용
+    dependencies:
+      - task-010-readings-api-charts
+      - task-002-prisma-schema
+    completion_criteria:
+      - 30일 요청 시 10초 내 다운로드 시작
+      - CSV 헤더/구분자/타임스탬프 포맷 정확
+    risks:
+      - risk: 대량 조회로 타임아웃
+        mitigation: 다운샘플 또는 제한치 엄수, 인덱스 사용
+    order: 18
+  - id: task-019-observability-logging
+    title: 관측성/구조화 로그
+    priority: P1
+    description: 구조화 로그(JSON) 적용, 주요 이벤트 로깅(ingestion/alert_breach/recovery/push_sent/push_fail), Vercel Analytics 연결, 선택적
+      Sentry 설정.
+    files:
+      - path: src/lib/logger.ts
+        description: JSON 구조화 로거 유틸(requestId/userId/deviceId/latency_ms)
+        type: create
+      - path: src/app/layout.tsx
+        description: Vercel Analytics 삽입
+        type: modify
+      - path: sentry.client.config.ts
+        description: Sentry 클라이언트(옵션)
+        type: create
+      - path: sentry.server.config.ts
+        description: Sentry 서버(옵션)
+        type: create
+    subtasks:
+      - id: event-logs
+        title: 이벤트 로그 포맷
+        description: 주요 이벤트별 필수 필드 정의 및 로깅 삽입.
+        category: internal
+        implementation_notes:
+          - 로그 샘플링 비율 설정
+      - id: error-capture
+        title: 오류 캡처
+        description: API 라우트에서 에러 핸들러 통합, Sentry는 환경변수로 온/오프.
+        category: internal
+        implementation_notes:
+          - PII 최소화
+    dependencies:
+      - task-006-ingestion-api
+      - task-008-alerts-push
+    completion_criteria:
+      - 주요 흐름 로그가 콘솔/호스팅 로그에 JSON으로 기록
+      - Vercel Analytics 대시보드에서 트래픽 확인
+      - Sentry 비활성 시에도 정상 동작
+    risks:
+      - risk: 로그 과다로 비용 증가
+        mitigation: 샘플링 및 레벨 조정, 민감도 낮은 구간 축약
+    order: 19
+  - id: task-020-security-hardening
+    title: 보안 강화 및 공통 검증/레이트리밋 통합
+    priority: P0
+    description: zod 입력 검증 공통화, 세션 쿠키 속성 재검증, 인증 미들웨어 점검, 전 API에 레이트 리미트 훅 통합.
+    files:
+      - path: src/lib/validation.ts
+        description: 공통 스키마 확장 및 재사용
+        type: modify
+      - path: src/lib/rateLimit.ts
+        description: 레이트 리미트 유틸을 전 API에서 호출하도록 업데이트
+        type: modify
+    subtasks:
+      - id: input-guards
+        title: 입력 검증 가드
+        description: 모든 API 라우트에 zod 검증 추가.
+        category: security
+        implementation_notes:
+          - 에러 메시지 표준화(Result 패턴)
+      - id: rate-all
+        title: 레이트 리미트 일괄 적용
+        description: "사용자 API: per-user/IP, 장치 API: per-device/IP."
+        category: security
+        implementation_notes:
+          - 429/Retry-After 일관 응답
+    dependencies:
+      - task-003-auth-backend
+      - task-006-ingestion-api
+    completion_criteria:
+      - 전 API 경로에서 스키마 검증 수행
+      - 레이트 리미트 적용 로그 확인
+      - 쿠키 보안 속성 재검증 완료
+    risks:
+      - risk: 잘못된 임계치로 정상 트래픽 차단
+        mitigation: 완화된 기본값, 허용 리스트(내부 Cron 엔드포인트 제외)
+    order: 20
+  - id: task-021-testing
+    title: 테스트/검증(유닛/API/E2E)
+    priority: P0
+    description: 스무딩/보정/상태/알림 로직 단위 테스트, API 라우트 테스트, E2E(로그인→대시보드→그래프) 시나리오. 성능 예산 확인.
+    files:
+      - path: tests/lib/ingestion.test.ts
+        description: EMA/보정/상태 단위 테스트
+        type: create
+      - path: tests/lib/alerts.test.ts
+        description: breach/recovery/반복 알림 로직 테스트
+        type: create
+      - path: tests/api/ingestion.test.ts
+        description: 수집 API 인증/검증/레이트리밋 테스트
+        type: create
+      - path: tests/api/thresholds.test.ts
+        description: 임계치 GET/PATCH 테스트
+        type: create
+      - path: tests/e2e/dashboard.spec.ts
+        description: 로그인 후 대시보드/카드 표시/새로고침 주기 반영
+        type: create
+      - path: tests/e2e/charts.spec.ts
+        description: 24h/7d/30d 전환/임계 음영 렌더
+        type: create
+      - path: tests/e2e/alerts.spec.ts
+        description: breach 후 ≤60초 배너 표시/푸시 모킹
+        type: create
+    subtasks:
+      - id: unit-tests
+        title: 유닛 테스트 작성
+        description: ingestion.ts/alerts.ts/downsample.ts 검증.
+        category: test
+        implementation_notes:
+          - 결정값 스냅샷/경계값 테이블 테스트
+      - id: api-tests
+        title: API 라우트 테스트
+        description: 인증/권한/검증/레이트리밋.
+        category: test
+        implementation_notes:
+          - Mock Prisma, 테스트 DB 사용
+      - id: e2e-tests
+        title: E2E 시나리오
+        description: Playwright/또는 Cypress로 핵심 플로우 검증.
+        category: test
+        implementation_notes:
+          - 네트워크 모킹으로 지연/오프라인 상태 재현
+    dependencies:
+      - task-006-ingestion-api
+      - task-007-smooth-calibrate-status
+      - task-008-alerts-push
+      - task-009-dashboard-summary
+      - task-010-readings-api-charts
+      - task-011-user-settings
+      - task-012-alerts-center
+      - task-013-pwa-offline
+      - task-016-sensor-management
+    completion_criteria:
+      - 모든 유닛/API 테스트 통과(>90% 핵심 로직 커버리지)
+      - E2E 핵심 시나리오 통과
+      - "성능 예산 검사: summary ≤300ms, 그래프 ≤2초"
+    risks:
+      - risk: 서버리스 환경 차이로 테스트 불일치
+        mitigation: 로컬/CI 환경 구성 통일, 테스트 전용 .env 사용
+    order: 21
+implementation_guides:
+  - id: guide-auth-credentials
+    title: NextAuth Credentials 보안 가이드
+    category: 보안
+    content: |-
+      - 비밀번호는 argon2id로 해시.
+      - 로그인 실패 잠금은 이메일+IP 기준 5회/5분, 5분 잠금.
+      - 세션 쿠키: HTTP-only, Secure, SameSite=Lax.
+      - 에러 메시지는 사용자/공격자에게 동일하게 모호하게 제공.
+      - 회원가입 시 이메일 형식/비밀번호 정책 zod 검증.
+      - 사용자 데이터 최소 수집: email, display_name.
+    related_tasks:
+      - task-003-auth-backend
+      - task-020-security-hardening
+  - id: guide-device-auth
+    title: 장치 인증/보안 가이드
+    category: 보안
+    content: |-
+      - Authorization: Bearer {device_secret} 수신 후 devices.device_secret_hash와 상수 시간 비교.
+      - 디바이스별/IP별 레이트 리미트 적용.
+      - 수집 페이로드는 zod로 단위/범위 검증.
+      - 실패 응답은 지수 백오프를 유도하는 Retry-After 포함.
+    related_tasks:
+      - task-006-ingestion-api
+      - task-020-security-hardening
+  - id: guide-ingestion-pipeline
+    title: 수집 파이프라인/처리 원칙
+    category: 데이터처리
+    content: |-
+      - 순서: 인증→유효성검사→스무딩→보정→상태→저장→알림.
+      - 모든 단계는 Result 패턴으로 오류를 명시적으로 리턴.
+      - 트랜잭션 경계: readings insert + devices 업데이트.
+      - 타임스탬프는 UTC ISO8601 사용.
+    related_tasks:
+      - task-006-ingestion-api
+      - task-007-smooth-calibrate-status
+      - task-008-alerts-push
+  - id: guide-ema-calibration
+    title: EMA 스무딩/보정 구현 지침
+    category: 데이터처리
+    content: |-
+      - EMA: 최근 5분 내 최대 5개 후보, α=0.3.
+      - 보정 학습: 24h 윈도우에서 p05/p95 계산. 표본≥50, 기간≥24h.
+      - 보정식: denom=max(10, p95-p05), clamp 후 0–100%.
+      - 재보정 권장: 최근 7일 p05/p95 편차 20% 초과 또는 위반 빈발.
+    related_tasks:
+      - task-007-smooth-calibrate-status
+  - id: guide-status-alerts
+    title: 상태/알림 엔진 설계
+    category: 사용자경험
+    content: |-
+      - breach: smoothed<T, dwell_sec_below 지속.
+      - recovery: smoothed≥T+H.
+      - caution: [T, T+H) 또는 last_seen>5분.
+      - 연결 지연: last_seen>10분 별도 표시.
+      - 즉시 알림: breach 시 즉시 푸시+배너. 반복 알림: notify_repeat_hours, 조용한 시간에는 푸시 미발송.
+    related_tasks:
+      - task-008-alerts-push
+      - task-014-repeat-alerts-quiet-hours
+  - id: guide-downsampling
+    title: 다운샘플링/차트 가이드
+    category: 성능
+    content: |-
+      - 범위별 버킷 폭 계산해 균등 분할.
+      - 각 버킷에서 평균 또는 대표값 선택.
+      - 응답 포인트 상한 2,000 유지.
+      - 임계선/구간 마커 포함.
+    related_tasks:
+      - task-010-readings-api-charts
+  - id: guide-pwa-caching
+    title: PWA 캐시/오프라인 가이드
+    category: 접근성
+    content: |-
+      - 앱 셸 프리캐시.
+      - API GET /summary,/status,/readings: Stale-While-Revalidate, 5분.
+      - 정적 자산: Cache First.
+      - 오프라인 배너, 마지막 동기화 표시.
+      - IndexedDB에 TanStack Query persist.
+    related_tasks:
+      - task-013-pwa-offline
+  - id: guide-rate-limit
+    title: 레이트 리미트 표준
+    category: 보안
+    content: |-
+      - 기본 정책: 사용자 API(분당 요청수), 장치 API(초당/분당 제한).
+      - 키: IP+userId 또는 IP+device_code.
+      - 429와 Retry-After 헤더 일관화.
+      - 서버리스 환경 특성상 베스트에포트임을 명시.
+    related_tasks:
+      - task-006-ingestion-api
+      - task-020-security-hardening
+      - task-021-testing
+  - id: guide-logging
+    title: 구조화 로깅/관측성
+    category: 성능
+    content: |-
+      - 모든 API에 requestId, userId/deviceId, latency_ms, status 포함.
+      - 주요 이벤트: ingestion, alert_breach, alert_recovery, push_sent, push_fail.
+      - 오류율/지연 메트릭 수집.
+    related_tasks:
+      - task-019-observability-logging
+  - id: guide-timezones
+    title: 시간대/로캘 처리
+    category: 사용자경험
+    content: |-
+      - 서버 시간은 UTC 유지.
+      - 조용한 시간 계산은 사용자 로캘 기준.
+      - 표시 시 상대 시각과 로캘 숫자 포맷 사용.
+    related_tasks:
+      - task-014-repeat-alerts-quiet-hours
+      - task-009-dashboard-summary
+execution_order:
+  summary: 프로젝트는 1) 환경/DB 기초, 2) 인증과 앱 셸, 3) 장치 온보딩과 수집 파이프라인, 4) 처리/알림, 5) 대시보드/그래프, 6) 설정/알림센터, 7) PWA 오프라인, 8) Cron 작업,
+    9) 관리/보안 강화, 10) 테스트/하드닝/옵저버빌리티, 11) 선택 기능(온보딩/CSV) 순으로 진행한다. Must(P0) 우선 완료 후 Should(P1), Could(P2)로 확장.
+  phases:
+    - phase_name: 기초 설정/데이터 계층
+      task_ids:
+        - task-001-repo-setup
+        - task-002-prisma-schema
+      description: 리포지토리와 DB 스키마를 준비한다. 이 단계 완료가 이후 모든 백엔드 작업의 전제.
+    - phase_name: 인증/앱 셸
+      task_ids:
+        - task-003-auth-backend
+        - task-004-app-shell-routing
+      description: 사용자 인증과 보호 라우팅을 구성하여 안전한 UI 토대를 마련.
+    - phase_name: 장치 온보딩/수집 파이프라인
+      task_ids:
+        - task-005-claim-api-ui
+        - task-006-ingestion-api
+      description: 장치 클레임과 데이터 수집 엔드포인트를 구현한다.
+    - phase_name: 처리 로직/알림(즉시)
+      task_ids:
+        - task-007-smooth-calibrate-status
+        - task-008-alerts-push
+      description: 스무딩/보정/상태 및 즉시 알림 엔진을 통합해 모니터링 핵심을 완성.
+    - phase_name: 대시보드/그래프
+      task_ids:
+        - task-009-dashboard-summary
+        - task-010-readings-api-charts
+      description: 요약/상세 시각화로 사용자 가치를 제공.
+    - phase_name: 설정/알림 센터
+      task_ids:
+        - task-011-user-settings
+        - task-012-alerts-center
+      description: 사용자 제어와 알림 히스토리 확인 기능을 제공.
+    - phase_name: PWA 오프라인
+      task_ids:
+        - task-013-pwa-offline
+      description: 오프라인 가용성과 캐시 전략을 도입.
+    - phase_name: 스케줄러 작업
+      task_ids:
+        - task-014-repeat-alerts-quiet-hours
+        - task-015-cleanup-cron
+      description: 반복 알림과 데이터 보존을 자동화.
+    - phase_name: 센서 관리/보안 하드닝/로깅
+      task_ids:
+        - task-016-sensor-management
+        - task-019-observability-logging
+        - task-020-security-hardening
+      description: 운영 효율성과 보안을 강화하고 로깅으로 가시성을 확보.
+    - phase_name: 테스트/하드닝
+      task_ids:
+        - task-021-testing
+      description: 유닛/API/E2E 테스트로 품질 기준을 충족.
+    - phase_name: 선택 기능(온보딩/CSV)
+      task_ids:
+        - task-017-onboarding-help
+        - task-018-export-csv
+      description: MVP 이후 가치 향상을 위한 선택적 기능을 배포.
